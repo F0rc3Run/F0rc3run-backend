@@ -2,14 +2,13 @@ name: ShadowChecker - check servers and push to Cloudflare
 
 on:
   schedule:
-    - cron: "0 */6 * * *"   # هر ۶ ساعت (UTC)
+    - cron: "0 */6 * * *"
   workflow_dispatch:
 
 permissions:
   contents: read
-  actions: write            # فقط برای keepalive (جلوگیری از غیرفعال‌شدن cron)
-
-# هم‌زمان فقط یک اجرا؛ اجرای جدید صبر می‌کند (گیت‌هاب فقط ۱ اجرای منتظر را نگه می‌دارد)
+  actions: write
+  
 concurrency:
   group: shadow-checker
   cancel-in-progress: false
@@ -55,9 +54,9 @@ jobs:
           ADMIN_ID: ${{ secrets.SSC_ADMIN_ID }}
           CHANNEL_ID: ${{ secrets.SSC_CHANNEL_ID }}
           BOT_URL: ${{ secrets.SSC_BOT_URL }}
-          GITHUB_TOKEN: ${{ github.token }}   # فقط برای دانلود Xray بدون محدودیت API
+          GITHUB_TOKEN: ${{ github.token }}
           LOG_LEVEL: INFO
-          LOG_FILE: "false"          # فقط stdout؛ فایل لاگ لازم نیست
+          LOG_FILE: "false"
           JOB_TIMEOUT_HOURS: "4"
           FULLRUN_ISOLATED: "true"
           AUTO_INSTALL_XRAY: "true"
