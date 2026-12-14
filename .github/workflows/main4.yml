@@ -1,4 +1,4 @@
-name: Test fix-port
+name: Test geo
 
 on:
   workflow_dispatch:
@@ -39,11 +39,28 @@ jobs:
           unzip -oq Xray-linux-64.zip xray geoip.dat geosite.dat
           chmod +x xray
 
+      
+      - name: Download GeoIP databases
+        working-directory: ./source
+        run: |
+          this=$(date -u +%Y-%m)
+          prev=$(date -u -d "$(date -u +%Y-%m-15) -1 month" +%Y-%m)
+          for kind in city asn; do
+            for month in $this $prev; do
+              if curl -fsSL -o db.gz "https://download.db-ip.com/free/dbip-$kind-lite-$month.mmdb.gz" && gunzip -c db.gz > dbip-$kind.mmdb; then
+                echo "$kind: $month"; break
+              fi
+              rm -f dbip-$kind.mmdb
+            done
+            rm -f db.gz
+            test -s dbip-$kind.mmdb
+          done
+
       - name: Build
         working-directory: ./source
         run: go build -o validator .
 
-      # لاگ کامل در فایل می‌ماند تا لینک و رمز پروکسی‌ها در لاگ عمومی دیده نشود
+      
       - name: Run proxy checker
         working-directory: ./source
         run: |
@@ -63,6 +80,10 @@ jobs:
           echo "local reset:           $(count '127\.0\.0\.1:[0-9]+: read: connection reset')"
           echo "deadline exceeded:     $(count 'REMOVED: ALIVE_FAILED.*context deadline exceeded')"
           echo "SOCKS not ready:       $(count 'SOCKS not ready')"
+          echo "GEO DB loaded:         $(count 'GEO DB loaded')"
+          for src in AGREE CF_OVERRIDE CF_ONLY DB API NONE CACHE; do
+            echo "GEO_SOURCE=$src: $(count "GEO_SOURCE=$src\b")"
+          done
           echo "---- summary ----"
           sed -n '/TEST SUMMARY/,$p' run.log | grep -vE '://' || true
           [ -f output/servers.json ] && jq -r '"servers.json total: \(.total)"' output/servers.json || echo "servers.json not found"
