@@ -81,7 +81,7 @@ jobs:
           echo "deadline exceeded:     $(count 'REMOVED: ALIVE_FAILED.*context deadline exceeded')"
           echo "SOCKS not ready:       $(count 'SOCKS not ready')"
           echo "GEO DB loaded:         $(count 'GEO DB loaded')"
-          for src in AGREE CF_OVERRIDE CF_ONLY DB API NONE CACHE; do
+          for src in AGREE CF_OVERRIDE CF_ONLY DB API NONE CACHE UNSTABLE; do
             echo "GEO_SOURCE=$src: $(count "GEO_SOURCE=$src\b")"
           done
           echo "---- summary ----"
