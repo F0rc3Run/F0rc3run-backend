@@ -1,17 +1,68 @@
-name: Trigger link-tester
+name: Test fix-port
 
 on:
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
-  trigger:
+  test:
     runs-on: ubuntu-latest
+    timeout-minutes: 90
 
     steps:
-      - name: 🔔 Trigger Private Repo Workflow
+      - name: Clone private repository
+        uses: actions/checkout@v4
+        with:
+          repository: F0rc3Run/fix-port
+          token: ${{ secrets.PAT }}
+          path: source
+          persist-credentials: false
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.22'
+
+      - name: Generate dependencies
+        working-directory: ./source
         run: |
-          curl -X POST \
-            -H "Accept: application/vnd.github.everest-preview+json" \
-            -H "Authorization: token ${{ secrets.PAT }}" \
-            https://api.github.com/repos/F0rc3Run/link-submitter/dispatches \
-            -d '{"event_type": "run-checker"}'
+          go mod tidy
+          go mod download
+          go mod verify
+
+      - name: Download Xray-core
+        working-directory: ./source
+        run: |
+          wget -q https://github.com/XTLS/Xray-core/releases/latest/download/Xray-linux-64.zip
+          unzip -q Xray-linux-64.zip
+          chmod +x xray
+
+      - name: Build
+        working-directory: ./source
+        run: go build -o validator .
+
+      # لاگ کامل در فایل می‌ماند تا لینک و رمز پروکسی‌ها در لاگ عمومی دیده نشود
+      - name: Run proxy checker
+        working-directory: ./source
+        run: |
+          code=0
+          ./validator > run.log 2>&1 || code=$?
+          echo "exit code: $code"
+          exit $code
+
+      - name: Report (counts only)
+        if: always()
+        working-directory: ./source
+        run: |
+          [ -f run.log ] || { echo "run.log not found"; exit 0; }
+          count() { grep -cE "$1" run.log || true; }
+          echo "ALIVE_FAILED:          $(count 'REMOVED: ALIVE_FAILED')"
+          echo "local refused:         $(count '127\.0\.0\.1:[0-9]+: connect: connection refused')"
+          echo "local reset:           $(count '127\.0\.0\.1:[0-9]+: read: connection reset')"
+          echo "deadline exceeded:     $(count 'REMOVED: ALIVE_FAILED.*context deadline exceeded')"
+          echo "SOCKS not ready:       $(count 'SOCKS not ready')"
+          echo "---- summary ----"
+          sed -n '/TEST SUMMARY/,$p' run.log | grep -vE '://' || true
+          [ -f output/servers.json ] && jq -r '"servers.json total: \(.total)"' output/servers.json || echo "servers.json not found"
