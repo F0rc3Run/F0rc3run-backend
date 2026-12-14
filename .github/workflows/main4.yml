@@ -36,7 +36,7 @@ jobs:
         working-directory: ./source
         run: |
           wget -q https://github.com/XTLS/Xray-core/releases/latest/download/Xray-linux-64.zip
-          unzip -q Xray-linux-64.zip
+          unzip -oq Xray-linux-64.zip xray geoip.dat geosite.dat
           chmod +x xray
 
       - name: Build
