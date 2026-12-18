@@ -91,6 +91,8 @@ jobs:
           grep -oE 'GEO_COLO=MISMATCH_[A-Z]+ GEO_PAIR=[A-Z]{2}>[A-Z]{2}' run.log | sort | uniq -c | sort -rn | head -40 || true
           echo "---- online votes (service:country) ----"
           grep -oE 'GEO_VOTES cur=[A-Z]{2} colo=[A-Z]{2} votes=[A-Za-z0-9:,-]+' run.log | sort | uniq -c | sort -rn | head -40 || true
+          echo "GEO_RETRY=OK:   $(count 'GEO_RETRY=OK')"
+          echo "GEO_RETRY=FAIL: $(count 'GEO_RETRY=FAIL')"
           echo "---- why location is NONE ----"
           grep -oE 'GEO_NONE [A-Za-z0-9=,]+' run.log | sort | uniq -c | sort -rn | head -20 || true
           echo "---- summary ----"
