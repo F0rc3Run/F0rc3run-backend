@@ -91,6 +91,8 @@ jobs:
           grep -oE 'GEO_COLO=MISMATCH_[A-Z]+ GEO_PAIR=[A-Z]{2}>[A-Z]{2}' run.log | sort | uniq -c | sort -rn | head -40 || true
           echo "---- online votes (service:country) ----"
           grep -oE 'GEO_VOTES cur=[A-Z]{2} colo=[A-Z]{2} votes=[A-Za-z0-9:,-]+' run.log | sort | uniq -c | sort -rn | head -40 || true
+          echo "---- why location is NONE ----"
+          grep -oE 'GEO_NONE [A-Za-z0-9=,]+' run.log | sort | uniq -c | sort -rn | head -20 || true
           echo "---- summary ----"
           sed -n '/TEST SUMMARY/,$p' run.log | grep -vE '://' || true
           [ -f output/servers.json ] && jq -r '"servers.json total: \(.total)"' output/servers.json || echo "servers.json not found"
