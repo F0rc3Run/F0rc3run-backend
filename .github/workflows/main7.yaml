@@ -81,16 +81,16 @@ jobs:
           echo "deadline exceeded:     $(count 'REMOVED: ALIVE_FAILED.*context deadline exceeded')"
           echo "SOCKS not ready:       $(count 'SOCKS not ready')"
           echo "GEO DB loaded:         $(count 'GEO DB loaded')"
-          for src in AGREE CF_OVERRIDE CF_ONLY DB API NONE CACHE UNSTABLE COLO_VOTE; do
+          for src in AGREE CF_OVERRIDE CF_ONLY DB API NONE CACHE UNSTABLE COLO_VOTE COLO_UNKNOWN; do
             echo "GEO_SOURCE=$src: $(count "GEO_SOURCE=$src\b")"
           done
-          for st in NOSIGNAL MATCH MISMATCH_KEPT MISMATCH_CHANGED; do
+          for st in NOSIGNAL MATCH MISMATCH_KEPT MISMATCH_CHANGED MISMATCH_UNKNOWN; do
             echo "GEO_COLO=$st: $(count "GEO_COLO=$st\b")"
           done
           echo "---- colo mismatch pairs (registry>colo) ----"
           grep -oE 'GEO_COLO=MISMATCH_[A-Z]+ GEO_PAIR=[A-Z]{2}>[A-Z]{2}' run.log | sort | uniq -c | sort -rn | head -40 || true
           echo "---- online votes (service:country) ----"
-          grep -oE 'GEO_VOTES cur=[A-Z]{2} colo=[A-Z]{2} votes=[A-Za-z:,A-Z-]+' run.log | sort | uniq -c | sort -rn | head -40 || true
+          grep -oE 'GEO_VOTES cur=[A-Z]{2} colo=[A-Z]{2} votes=[A-Za-z0-9:,-]+' run.log | sort | uniq -c | sort -rn | head -40 || true
           echo "---- summary ----"
           sed -n '/TEST SUMMARY/,$p' run.log | grep -vE '://' || true
           [ -f output/servers.json ] && jq -r '"servers.json total: \(.total)"' output/servers.json || echo "servers.json not found"
