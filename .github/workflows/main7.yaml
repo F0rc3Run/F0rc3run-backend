@@ -1,15 +1,23 @@
-name: Test now
+name: Update VPN Servers
 
 on:
+  schedule:
+    - cron: '0 */6 * * *'
   workflow_dispatch:
 
 permissions:
   contents: read
 
+env:
+  GO_VERSION: '1.22'
+
 jobs:
-  test:
+  update-servers:
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 240
+    concurrency:
+      group: ${{ github.workflow }}-${{ github.ref }}
+      cancel-in-progress: true
 
     steps:
       - name: Clone private repository
@@ -23,7 +31,7 @@ jobs:
       - name: Setup Go
         uses: actions/setup-go@v5
         with:
-          go-version: '1.22'
+          go-version: ${{ env.GO_VERSION }}
 
       - name: Generate dependencies
         working-directory: ./source
@@ -38,8 +46,8 @@ jobs:
           wget -q https://github.com/XTLS/Xray-core/releases/latest/download/Xray-linux-64.zip
           unzip -oq Xray-linux-64.zip xray geoip.dat geosite.dat
           chmod +x xray
+          echo "Xray-core downloaded"
 
-      
       - name: Download GeoIP databases
         working-directory: ./source
         run: |
@@ -48,7 +56,8 @@ jobs:
           for kind in city asn; do
             for month in $this $prev; do
               if curl -fsSL -o db.gz "https://download.db-ip.com/free/dbip-$kind-lite-$month.mmdb.gz" && gunzip -c db.gz > dbip-$kind.mmdb; then
-                echo "$kind: $month"; break
+                echo "$kind: $month"
+                break
               fi
               rm -f dbip-$kind.mmdb
             done
@@ -60,41 +69,89 @@ jobs:
         working-directory: ./source
         run: go build -o validator .
 
-      
+      # The full log contains proxy links and credentials, so it is kept in a
+      # file and never printed to the public workflow log.
       - name: Run proxy checker
         working-directory: ./source
         run: |
           code=0
-          ./validator > run.log 2>&1 || code=$?
+          ./validator -config config.yaml > run.log 2>&1 || code=$?
           echo "exit code: $code"
+          if [ "$code" -ne 0 ]; then
+            echo "---- last lines without links ----"
+            tail -n 40 run.log | grep -vE '://' || true
+          fi
           exit $code
 
-      - name: Report (counts only)
+      - name: Check output
+        id: check_output
+        working-directory: ./source
+        run: |
+          if [ ! -f ./output/servers.json ]; then
+            echo "servers.json not found"
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+            exit 1
+          fi
+          SERVER_COUNT=$(jq -r '.total // 0' ./output/servers.json)
+          echo "Server count: $SERVER_COUNT"
+          echo "exists=true" >> "$GITHUB_OUTPUT"
+          echo "count=$SERVER_COUNT" >> "$GITHUB_OUTPUT"
+
+      - name: Print summary (no links)
         if: always()
         working-directory: ./source
         run: |
-          [ -f run.log ] || { echo "run.log not found"; exit 0; }
-          count() { grep -cE "$1" run.log || true; }
-          echo "ALIVE_FAILED:          $(count 'REMOVED: ALIVE_FAILED')"
-          echo "local refused:         $(count '127\.0\.0\.1:[0-9]+: connect: connection refused')"
-          echo "local reset:           $(count '127\.0\.0\.1:[0-9]+: read: connection reset')"
-          echo "deadline exceeded:     $(count 'REMOVED: ALIVE_FAILED.*context deadline exceeded')"
-          echo "SOCKS not ready:       $(count 'SOCKS not ready')"
-          echo "GEO DB loaded:         $(count 'GEO DB loaded')"
-          for src in AGREE CF_OVERRIDE CF_ONLY DB API NONE CACHE UNSTABLE COLO_VOTE COLO_UNKNOWN; do
-            echo "GEO_SOURCE=$src: $(count "GEO_SOURCE=$src\b")"
-          done
-          for st in NOSIGNAL MATCH MISMATCH_KEPT MISMATCH_CHANGED MISMATCH_UNKNOWN; do
-            echo "GEO_COLO=$st: $(count "GEO_COLO=$st\b")"
-          done
-          echo "---- colo mismatch pairs (registry>colo) ----"
-          grep -oE 'GEO_COLO=MISMATCH_[A-Z]+ GEO_PAIR=[A-Z]{2}>[A-Z]{2}' run.log | sort | uniq -c | sort -rn | head -40 || true
-          echo "---- online votes (service:country) ----"
-          grep -oE 'GEO_VOTES cur=[A-Z]{2} colo=[A-Z]{2} votes=[A-Za-z0-9:,-]+' run.log | sort | uniq -c | sort -rn | head -40 || true
-          echo "GEO_RETRY=OK:   $(count 'GEO_RETRY=OK')"
-          echo "GEO_RETRY=FAIL: $(count 'GEO_RETRY=FAIL')"
-          echo "---- why location is NONE ----"
-          grep -oE 'GEO_NONE [A-Za-z0-9=,]+' run.log | sort | uniq -c | sort -rn | head -20 || true
-          echo "---- summary ----"
+          [ -f run.log ] || exit 0
           sed -n '/TEST SUMMARY/,$p' run.log | grep -vE '://' || true
-          [ -f output/servers.json ] && jq -r '"servers.json total: \(.total)"' output/servers.json || echo "servers.json not found"
+          for src in AGREE CF_OVERRIDE DB API NONE CACHE UNSTABLE COLO_VOTE COLO_UNKNOWN; do
+            echo "GEO_SOURCE=$src: $(grep -cE "GEO_SOURCE=$src\b" run.log || true)"
+          done
+
+      - name: Prepare R2 upload
+        if: steps.check_output.outputs.exists == 'true'
+        run: |
+          mkdir -p ./r2-upload
+          cp ./source/output/servers.json ./r2-upload/servers.json
+          ls -lh ./r2-upload
+
+      - name: Upload servers.json to R2
+        if: steps.check_output.outputs.exists == 'true'
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+        run: |
+          pip3 install awscli --break-system-packages --quiet
+          aws s3 cp ./r2-upload/servers.json \
+            s3://${{ secrets.R2_BUCKET }}/servers.json \
+            --endpoint-url https://${{ secrets.R2_ACCOUNT_ID }}.r2.cloudflarestorage.com \
+            --content-type "application/json"
+          echo "servers.json uploaded to R2"
+
+      - name: Remove generated files
+        if: always()
+        run: |
+          rm -rf ./r2-upload
+          rm -f ./source/output/servers.json ./source/run.log ./source/dbip-*.mmdb
+          echo "Generated files removed"
+
+      - name: Send Telegram notification
+        if: always()
+        env:
+          BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          EXISTS: ${{ steps.check_output.outputs.exists }}
+          COUNT: ${{ steps.check_output.outputs.count }}
+        run: |
+          if [ "$EXISTS" == "true" ]; then
+            STATUS="Success"
+            DETAILS="Server count: $COUNT"
+          else
+            STATUS="Failed"
+            DETAILS="servers.json not generated"
+          fi
+          curl -s -X POST "https://api.telegram.org/bot${BOT_TOKEN}/sendMessage" \
+            -d chat_id="$CHAT_ID" \
+            --data-urlencode "text=VPN Servers Update
+          Status: $STATUS
+          $DETAILS
+          Time: $(date -u '+%Y-%m-%d %H:%M:%S UTC')" > /dev/null
