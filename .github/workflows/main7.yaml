@@ -10,11 +10,15 @@ permissions:
 
 env:
   GO_VERSION: '1.22'
+  # Set to a release tag such as v1.2.3 to pin Xray-core, or keep latest.
+  XRAY_VERSION: latest
+  # Refuse to publish if fewer servers than this passed validation.
+  MIN_SERVERS: '100'
 
 jobs:
   update-servers:
     runs-on: ubuntu-latest
-    timeout-minutes: 240
+    timeout-minutes: 120
     concurrency:
       group: ${{ github.workflow }}-${{ github.ref }}
       cancel-in-progress: true
@@ -43,10 +47,15 @@ jobs:
       - name: Download Xray-core
         working-directory: ./source
         run: |
-          wget -q https://github.com/XTLS/Xray-core/releases/latest/download/Xray-linux-64.zip
+          if [ "$XRAY_VERSION" = "latest" ]; then
+            URL="https://github.com/XTLS/Xray-core/releases/latest/download/Xray-linux-64.zip"
+          else
+            URL="https://github.com/XTLS/Xray-core/releases/download/${XRAY_VERSION}/Xray-linux-64.zip"
+          fi
+          wget -q "$URL"
           unzip -oq Xray-linux-64.zip xray geoip.dat geosite.dat
           chmod +x xray
-          echo "Xray-core downloaded"
+          ./xray version | head -n 1
 
       - name: Download GeoIP databases
         working-directory: ./source
@@ -94,6 +103,17 @@ jobs:
           fi
           SERVER_COUNT=$(jq -r '.total // 0' ./output/servers.json)
           echo "Server count: $SERVER_COUNT"
+          if [ "$SERVER_COUNT" -lt "$MIN_SERVERS" ]; then
+            echo "Server count is below $MIN_SERVERS, refusing to publish."
+            echo "---- most common Xray/checker errors (links and ids masked) ----"
+            grep -iE "failed|error|unknown|unsupported|deprecat|invalid" run.log \
+              | grep -v '://' \
+              | sed -E 's/^\[[^]]*\] *//; s/[0-9a-fA-F-]{36}/<id>/g; s/[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+(:[0-9]+)?/<ip>/g; s/[0-9]{4,}/<n>/g' \
+              | sort | uniq -c | sort -rn | head -n 15 || true
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+            echo "count=$SERVER_COUNT" >> "$GITHUB_OUTPUT"
+            exit 1
+          fi
           echo "exists=true" >> "$GITHUB_OUTPUT"
           echo "count=$SERVER_COUNT" >> "$GITHUB_OUTPUT"
 
@@ -147,7 +167,7 @@ jobs:
             DETAILS="Server count: $COUNT"
           else
             STATUS="Failed"
-            DETAILS="servers.json not generated"
+            DETAILS="Not published (count: ${COUNT:-none})"
           fi
           MESSAGE="VPN Servers Update%0A%0AStatus: $STATUS%0A$DETAILS%0ATime: $(date -u '+%Y-%m-%d %H:%M:%S UTC')"
           curl -sS --retry 3 --retry-delay 5 --retry-all-errors --connect-timeout 10 --max-time 30 \
