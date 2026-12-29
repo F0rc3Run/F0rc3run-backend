@@ -12,7 +12,7 @@ concurrency:
 jobs:
   build-and-publish:
     runs-on: ubuntu-latest
-    timeout-minutes: 240
+    timeout-minutes: 120
     permissions:
       contents: write
 
@@ -82,12 +82,28 @@ jobs:
         working-directory: ./source-app
         run: ./xray version
 
+      - name: 🌍 Fetch DB-IP country database
+        working-directory: ./source-app
+        run: |
+          # Falls back to the previous two months; a failed download is not
+          # fatal, DB-IP simply does not vote in that run.
+          bash scripts/fetch-dbip.sh dbip-country-lite.mmdb
+
+      - name: 💾 Cache geo answers (exit IP -> country)
+        uses: actions/cache@v4
+        with:
+          path: ./source-app/geo_cache.json
+          key: ${{ runner.os }}-geo-cache-${{ github.run_id }}
+          restore-keys: ${{ runner.os }}-geo-cache-
+
       - name: 🚀 Run Go App to Generate All Files
         working-directory: ./source-app
         run: |
           set -euo pipefail
           ulimit -n 65535 || true
           go mod tidy
+          go vet ./...
+          go test ./geo/...
           go build -o checker .
           ./checker
 
@@ -100,6 +116,16 @@ jobs:
           set -euo pipefail
           SRC=./source-app
           DST=./final-destination
+
+          # Never overwrite the published lists with a collapsed result.
+          # (The checker already exits non-zero on 0 proxies; this also
+          # catches a partial collapse.)
+          MIN_PROXIES=20
+          COUNT=$(grep -c . "$SRC/proxies.txt" 2>/dev/null || true)
+          if [ "${COUNT:-0}" -lt "$MIN_PROXIES" ]; then
+            echo "::error::only ${COUNT:-0} working proxies (minimum $MIN_PROXIES) - keeping the previously published files"
+            exit 1
+          fi
 
           # Stale entries must go first, otherwise countries that dropped out
           # of the results keep a file forever.
@@ -125,6 +151,8 @@ jobs:
 
           # stats.json is the full raw result set — kept out of the public repo.
           rm -f "$SRC/stats.json"
+          # An older workflow version committed stats.json here; remove the stale copy.
+          rm -f "$DST/Best-Results/stats.json"
 
           echo "--- published tree ---"
           ls -la "$DST/Best-Results"
