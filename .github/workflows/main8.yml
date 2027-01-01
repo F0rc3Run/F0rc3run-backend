@@ -2,13 +2,14 @@ name: ShadowChecker - check servers and push to Cloudflare
 
 on:
   schedule:
-    - cron: "0 */6 * * *"
+    - cron: "0 */6 * * *"   # هر ۶ ساعت (UTC)
   workflow_dispatch:
 
 permissions:
   contents: read
   actions: write
-  
+
+
 concurrency:
   group: shadow-checker
   cancel-in-progress: false
@@ -43,7 +44,7 @@ jobs:
           path: |
             private/data/geo
             private/data/bin
-          key: ssc-geo-xray-${{ steps.m.outputs.month }}
+          key: ssc-geo-xray-26.3.27-${{ steps.m.outputs.month }}
 
       - name: Run checker and push to Cloudflare
         working-directory: private
@@ -60,6 +61,7 @@ jobs:
           JOB_TIMEOUT_HOURS: "4"
           FULLRUN_ISOLATED: "true"
           AUTO_INSTALL_XRAY: "true"
+          XRAY_VERSION: "26.3.27"
           XRAY_PATH: ./data/bin/xray
           GEO_DB: city
           GEO_ASN: "true"
@@ -84,4 +86,6 @@ jobs:
         if: always()
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh api -X PUT "repos/${{ github.repository }}/actions/workflows/shadow-checker.yml/enable" || true
+        run: |
+          wf="$(basename "${GITHUB_WORKFLOW_REF%%@*}")"
+          gh api -X PUT "repos/${{ github.repository }}/actions/workflows/${wf}/enable" || true
