@@ -1,4 +1,4 @@
-name: ShadowChecker - check servers and push to Cloudflare
+name: ShadowChecker
 
 on:
   schedule:
